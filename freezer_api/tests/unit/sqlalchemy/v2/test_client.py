@@ -669,6 +669,24 @@ class DbClientTestCase(base.DbTestCase):
                           user_id=self.fake_user_id, doc=private,
                           project_id='project_2')
 
+    def test_check_job_client_needs_every_scheduler_to_support_it(self):
+        # The ring may hand the job to either scheduler, so a job the
+        # narrower one cannot run is refused for the whole client.
+        self._register('node1', supported_modes=['fs', 'cindernative'])
+        self._register('node2', supported_modes=['fs'])
+
+        self.dbapi.check_job_client(
+            project_id=self.fake_project_id,
+            freezer_actions=[{'action': 'backup', 'mode': 'fs'}],
+            client_id='backup-cluster')
+
+        self.assertRaises(
+            exceptions.UnprocessableEntity,
+            self.dbapi.check_job_client,
+            project_id=self.fake_project_id,
+            freezer_actions=[{'action': 'backup', 'mode': 'cindernative'}],
+            client_id='backup-cluster')
+
     def test_delete_client_refuses_a_client_id_with_several_records(self):
         # Asking to remove a scheduler must never remove its siblings,
         # so a shared client_id is not enough to name one.
