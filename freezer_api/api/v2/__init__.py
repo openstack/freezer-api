@@ -50,7 +50,7 @@ def public_endpoints(storage_driver):
         ('/{project_id}/clients',
          clients.ClientsCollectionResource(storage_driver)),
 
-        ('/{project_id}/clients/{client_id}',
+        ('/{project_id}/clients/{client_ref}',
          clients.ClientsResource(storage_driver)),
 
         ('/{project_id}/jobs',

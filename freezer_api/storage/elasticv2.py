@@ -147,6 +147,16 @@ class TypeManagerV2(object):
                         ' {0}: {1}'.format(doc_id, e))
         return version
 
+    def delete_by_id(self, doc_id):
+        """Delete the one document with this Elasticsearch id."""
+        try:
+            self.es.delete(index=self.index, id=doc_id)
+            self.es.indices.refresh(index=self.index)
+        except Exception as e:
+            raise freezer_api_exc.StorageEngineError(
+                message='Delete operation failed: {0}'.format(e))
+        return doc_id
+
     def delete(self, project_id, doc_id, user_id=None):
         query_dsl = self.get_search_query(
             project_id=project_id,
@@ -164,13 +174,7 @@ class TypeManagerV2(object):
                 message='No document found with ID {0}'.format(doc_id))
         id = None
         for res in results:
-            id = res.get('_id')
-            try:
-                self.es.delete(index=self.index, id=id)
-                self.es.indices.refresh(index=self.index)
-            except Exception as e:
-                raise freezer_api_exc.StorageEngineError(
-                    message='Delete operation failed: {0}'.format(e))
+            id = self.delete_by_id(res.get('_id'))
         return id
 
 
@@ -220,6 +224,41 @@ class ClientTypeManagerV2(TypeManagerV2):
         )
         if doc_id is not None:
             base_filter.append({"term": {"client.client_id": doc_id}})
+        query_filter = {"filter": {"bool": {"must": base_filter}}}
+        return {'query': {'filtered': query_filter}}
+
+    @staticmethod
+    def get_uuid_query(project_id, record_uuid, user_id=None,
+                       all_projects=False):
+        """Match the one document carrying this uuid."""
+        base_filter = TypeManagerV2.get_base_search_filter(
+            project_id=project_id,
+            user_id=user_id,
+            all_projects=all_projects
+        )
+        base_filter.append({"term": {"client.uuid": record_uuid}})
+        query_filter = {"filter": {"bool": {"must": base_filter}}}
+        return {'query': {'filtered': query_filter}}
+
+    @staticmethod
+    def get_identity_query(project_id, client_id, hostname, user_id=None,
+                           all_projects=False):
+        """Match the record identified by (project_id, client_id, hostname).
+
+        A document without a hostname is the sole unnamed member, so it
+        matches only a registration that sends none.
+        """
+        base_filter = TypeManagerV2.get_base_search_filter(
+            project_id=project_id,
+            user_id=user_id,
+            all_projects=all_projects
+        )
+        base_filter.append({"term": {"client.client_id": client_id}})
+        if hostname is None:
+            base_filter.append({"bool": {"must_not": {
+                "exists": {"field": "client.hostname"}}}})
+        else:
+            base_filter.append({"term": {"client.hostname": hostname}})
         query_filter = {"filter": {"bool": {"must": base_filter}}}
         return {'query': {'filtered': query_filter}}
 
@@ -445,36 +484,72 @@ class ElasticSearchEngineV2(object):
                                           offset=offset,
                                           limit=limit)
 
+    def get_client_by_ref(self, project_id, client_ref):
+        """The client client_ref names, as a client_id or a uuid, or None.
+
+        Only for showing a client: jobs name their client by client_id
+        alone, so they use get_client.
+        """
+        clients = self.get_client(project_id, client_id=client_ref)
+        if not clients:
+            clients = [hit['_source'] for hit in self._search_clients(
+                self.client_manager.get_uuid_query(project_id=project_id,
+                                                   record_uuid=client_ref))]
+        if len(clients) > 1:
+            raise freezer_api_exc.UnprocessableEntity(
+                message='Multiple clients found for client_id {0}. Use uuid '
+                        'to identify the client.'.format(client_ref))
+        return clients[0] if clients else None
+
     def add_client(self, project_id, user_id, doc):
+        # Read before ClientDoc.create, which fills one in when none was
+        # sent, so this is the caller's own uuid or nothing.
+        requested_uuid = doc.get('uuid')
         client_doc = utils.ClientDoc.create(doc, project_id, user_id)
         client_id = client_doc['client']['client_id']
 
         is_central = doc.get('is_central', False)
-        # Determine if client already exists to get its document ID for update
+        # Same rule as the SQLAlchemy driver: another project may not hold
+        # a central client_id, and a central registration may not take a
+        # client_id another project holds.
         query_dsl = self.client_manager.get_search_query(
+            project_id=project_id, doc_id=client_id, all_projects=True,
+            search={'match_not': [{'project_id': project_id}],
+                    'match': [] if is_central else [
+                        {'client.is_central': True}]})
+        for hit in self._search_clients(query_dsl, size=1):
+            source = hit['_source']
+            if source.get('project_id') != project_id and (
+                    is_central or source.get('client', {}).get('is_central')):
+                raise freezer_api_exc.DocumentExists(
+                    message='Client {0} is already registered by another '
+                            'project'.format(client_id))
+
+        hits = self._search_clients(self.client_manager.get_identity_query(
             project_id=project_id,
-            doc_id=client_id,
-            all_projects=is_central  # Consistency with SQLAlchemy
-        )
-        try:
-            res = self.es.search(index=self.index,
-                                 body=query_dsl)
-            hits = res['hits']['hits']
-        except Exception as e:
-            raise freezer_api_exc.StorageEngineError(
-                message='Search operation failed: {0}'.format(e))
+            client_id=client_id,
+            hostname=client_doc['client'].get('hostname')))
+        if len(hits) > 1:
+            # Same rule as the SQLAlchemy driver: the documents are
+            # indistinguishable, so none of them is updated.
+            raise freezer_api_exc.DocumentExists(
+                message='More than one client record found for client {0}. '
+                        'Remove the duplicate records to update.'
+                        .format(client_id))
 
         doc_id = hits[0]['_id'] if hits else None
 
-        if doc_id:
-            # Check ownership before update
-            existing_doc = hits[0]['_source']
-            if existing_doc['project_id'] != project_id:
-                raise freezer_api_exc.DocumentExists(
-                    message=f'Client {client_id} is already registered by '
-                            'another project'
-                )
+        if doc_id is None and requested_uuid:
+            # Same rule as the SQLAlchemy driver: the record a uuid names
+            # is gone, and the caller is told rather than handed a new
+            # one under the old name.
+            raise freezer_api_exc.DocumentNotFound(
+                message='No client record with uuid {0}. Register without '
+                        'a uuid to be given a new record.'
+                        .format(requested_uuid))
 
+        if doc_id:
+            existing_doc = hits[0]['_source']
             # Only update description and capabilities, NOT the owner or
             # identity
             client = client_doc['client']
@@ -493,19 +568,55 @@ class ElasticSearchEngineV2(object):
             if not changed:
                 logging.info('Client registration unchanged, '
                              'client_id: {0}'.format(client_id))
-                return client_id
+                return client_id, existing_client_data.get('uuid')
 
             self.client_manager.update(doc_id, {'client': update_values})
             logging.info('Client updated, client_id: {0}'.format(client_id))
+            client_uuid = existing_client_data.get('uuid')
         else:
             self.client_manager.insert(client_doc)
             logging.info('Client registered, client_id: {0}'.format(client_id))
-        return client_id
+            client_uuid = client_doc['client'].get('uuid')
+        return client_id, client_uuid
 
-    def delete_client(self, project_id, user_id, client_id):
-        return self.client_manager.delete(
-            project_id=project_id,
-            doc_id=client_id)
+    def _search_clients(self, query_dsl, **kwargs):
+        try:
+            res = self.es.search(index=self.index, body=query_dsl, **kwargs)
+            return res['hits']['hits']
+        except Exception as e:
+            raise freezer_api_exc.StorageEngineError(
+                message='Search operation failed: {0}'.format(e))
+
+    def delete_client(self, project_id, user_id, client_ref):
+        """Delete one record, named by its client_id or by its uuid.
+
+        Several schedulers may share a client_id, and removing one of
+        them must never remove its siblings, so a shared client_id is
+        refused and the caller names the record by uuid instead.
+        """
+        hits = self._search_clients(
+            self.client_manager.get_search_query(project_id=project_id,
+                                                 doc_id=client_ref))
+        if len(hits) > 1:
+            raise freezer_api_exc.UnprocessableEntity(
+                message='Multiple clients found for client_id {0}. Use uuid '
+                        'to identify the client to remove.'.format(client_ref))
+
+        if not hits:
+            # Try by uuid
+            hits = self._search_clients(
+                self.client_manager.get_uuid_query(project_id=project_id,
+                                                   record_uuid=client_ref))
+            if not hits:
+                logging.info('Client delete, {0} not found'
+                             .format(client_ref))
+                raise freezer_api_exc.DocumentNotFound(
+                    message='Client {0} not found'.format(client_ref))
+
+        self.client_manager.delete_by_id(hits[0]['_id'])
+        logging.info('Client delete, record {0} deleted'
+                     .format(hits[0]['_id']))
+        return client_ref
 
     def check_job_client(self, project_id, job_actions, client_id):
         client_list = self.get_client(project_id, client_id)

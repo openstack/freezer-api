@@ -256,10 +256,12 @@ class ClientDoc(object):
 
     @staticmethod
     def create(doc, project_id, user_id):
+        # A copy: filling the uuid in is this document's business, and
+        # writing it back would leave the caller holding a uuid it never
+        # sent, which registration reads as a claim on a record.
+        doc = dict(doc)
         if 'uuid' not in doc:
-            doc.update({
-                'uuid': uuid.uuid4().hex
-            })
+            doc['uuid'] = uuid.uuid4().hex
         doc = {
             'client': doc,
             'user_id': user_id,

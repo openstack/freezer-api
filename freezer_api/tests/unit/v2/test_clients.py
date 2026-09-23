@@ -64,9 +64,12 @@ class TestClientsCollectionResource(common.FreezerBaseTestCase):
 
     def test_on_post_inserts_correct_data(self):
         self.mock_json_body.return_value = common.fake_client_info_0
-        self.mock_db.add_client.return_value = common.fake_client_info_0[
-            'client_id']
-        expected_result = {'client_id': common.fake_client_info_0['client_id']}
+        self.mock_db.add_client.return_value = (
+            common.fake_client_info_0['client_id'], 'uuid-1')
+        # The scheduler keeps the uuid and polls for its jobs by it.
+        expected_result = {
+            'client_id': common.fake_client_info_0['client_id'],
+            'uuid': 'uuid-1'}
         self.resource.on_post(self.mock_req, self.mock_req,
                               common.fake_client_info_0['project_id'])
         self.assertEqual(falcon.HTTP_201, self.mock_req.status)
@@ -76,7 +79,7 @@ class TestClientsCollectionResource(common.FreezerBaseTestCase):
     def test_on_post_central_client(self, mock_policy_can):
         doc = {'is_central': True, 'client': {'client_id': 'node_1'}}
         self.mock_json_body.return_value = doc
-        self.mock_db.add_client.return_value = 'node_1'
+        self.mock_db.add_client.return_value = ('node_1', 'uuid-1')
         fake_context = mock.Mock()
         self.mock_req.env.__getitem__.side_effect = (
             lambda k: fake_context if k == 'freezer.context'
@@ -132,7 +135,7 @@ class TestClientsResource(common.FreezerBaseTestCase):
         self.assertIsInstance(self.resource, v2_clients.ClientsResource)
 
     def test_on_get_return_no_result_and_404_when_not_found(self):
-        self.mock_db.get_client.return_value = []
+        self.mock_db.get_client_by_ref.return_value = None
         self.mock_req.media = None
         self.resource.on_get(self.mock_req, self.mock_req,
                              common.fake_client_info_0['project_id'],
@@ -141,7 +144,8 @@ class TestClientsResource(common.FreezerBaseTestCase):
         self.assertEqual(falcon.HTTP_404, self.mock_req.status)
 
     def test_on_get_return_correct_data(self):
-        self.mock_db.get_client.return_value = [common.fake_client_entry_0]
+        self.mock_db.get_client_by_ref.return_value = (
+            common.fake_client_entry_0)
         expected_result = common.fake_client_entry_0
         self.resource.on_get(self.mock_req, self.mock_req,
                              common.fake_client_info_0['project_id'],
@@ -149,6 +153,9 @@ class TestClientsResource(common.FreezerBaseTestCase):
         result = self.mock_req.media
         self.assertEqual(expected_result, result)
         self.assertEqual(falcon.HTTP_200, self.mock_req.status)
+        self.mock_db.get_client_by_ref.assert_called_once_with(
+            project_id=common.fake_client_info_0['project_id'],
+            client_ref=common.fake_client_info_0['client_id'])
 
     def test_on_delete_removes_proper_data(self):
         self.resource.on_delete(self.mock_req, self.mock_req,
@@ -276,7 +283,7 @@ class TestClientsDb(db_base.DbTestCase):
         self.assertRaises(exceptions.AccessForbidden,
                           self.dbapi.delete_client,
                           user_id='user_b', project_id='project_B',
-                          client_id='central_node')
+                          client_ref='central_node')
 
         clients = self.dbapi.get_client(project_id='project_A',
                                         client_id='central_node')

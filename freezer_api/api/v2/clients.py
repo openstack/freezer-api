@@ -56,37 +56,41 @@ class ClientsCollectionResource(resource.BaseResource):
             context = req.env['freezer.context']
             policy.can('clients:create_central', context)
 
-        client_id = self.db.add_client(
+        client_id, client_uuid = self.db.add_client(
             project_id=project_id, user_id=user_id, doc=doc)
         resp.status = falcon.HTTP_201
-        resp.media = {'client_id': client_id}
+        # Several schedulers may share a client_id, the uuid identifies
+        # this one.
+        resp.media = {'client_id': client_id, 'uuid': client_uuid}
 
 
 class ClientsResource(resource.BaseResource):
     """
-    Handler for endpoint: /v2/{project_id}/clients/{client_id}
+    Handler for endpoint: /v2/{project_id}/clients/{client_ref}
+
+    client_ref is a client's uuid or its client_id.
     """
     def __init__(self, storage_driver):
         self.db = storage_driver
 
     @policy.enforce('clients:get')
-    def on_get(self, req, resp, project_id, client_id):
+    def on_get(self, req, resp, project_id, client_ref):
         # GET /v2/clients(?limit,offset)
         # search in body
-        obj = self.db.get_client(project_id=project_id,
-                                 client_id=client_id)
+        obj = self.db.get_client_by_ref(project_id=project_id,
+                                        client_ref=client_ref)
         if obj:
-            resp.media = obj[0]
+            resp.media = obj
         else:
             resp.status = falcon.HTTP_404
 
     @policy.enforce('clients:delete')
-    def on_delete(self, req, resp, project_id, client_id):
-        # DELETE /v2/{project_id}/clients/{client_id}
+    def on_delete(self, req, resp, project_id, client_ref):
+        # DELETE /v2/{project_id}/clients/{client_ref}
         # Deletes the specified client
         user_id = req.context.user_id
         self.db.delete_client(project_id=project_id,
                               user_id=user_id,
-                              client_id=client_id)
-        resp.media = {'client_id': client_id}
+                              client_ref=client_ref)
+        resp.media = {'client_id': client_ref}
         resp.status = falcon.HTTP_204

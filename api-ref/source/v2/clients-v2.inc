@@ -67,7 +67,8 @@ Creates Client(v2)
 
 Creates a client.
 
-This operation creates a new client.
+A client is identified by its ``client_id`` and ``hostname``.
+Sending the same pair again updates the client.
 
 Normal response codes: 201
 
@@ -76,6 +77,8 @@ Error response codes:
 - Syntax Error (753)
 - BadRequest (400)
 - Unauthorized (401)
+- Item not found (404)
+- Conflict (409)
 - ServiceUnavailable (503)
 
 
@@ -95,7 +98,6 @@ Request Parameters
   - client.client_id: client.client_id
   - client.hostname: client.hostname
   - client.description: client.description
-  - client.uuid: client.uuid
   - client.supported_actions: client.supported_actions
   - client.supported_modes: client.supported_modes
   - client.supported_storages: client.supported_storages
@@ -114,6 +116,9 @@ Response Parameters
 .. rest_parameters:: parameters.yaml
 
   - client_id: client_id
+  - uuid: client.uuid
+
+Use the ``uuid`` to refer to this client later.
 
 
 Response Example
@@ -126,11 +131,12 @@ Response Example
 Show clients(v2)
 ================
 
-.. rest_method::  GET /v2/{project_id}/clients/{client_id}
+.. rest_method::  GET /v2/{project_id}/clients/{uuid}
 
 Show clients.
 
-This operation shows a certain client . It displays all client details.
+This operation shows a client. A ``client_id`` shared by several
+clients is rejected, use the ``uuid`` instead.
 
 Normal response codes: 200
 
@@ -138,6 +144,7 @@ Error response codes:
 
 - Unauthorized (401)
 - Forbidden (403)
+- Unprocessable Entity (422)
 
 Query Parameters
 -----------------
@@ -145,7 +152,7 @@ Query Parameters
 .. rest_parameters:: parameters.yaml
 
   - project_id: project_id_path
-  - client_id: client_id_path
+  - uuid: client_ref_path
 
 Response Parameters
 -------------------
@@ -176,11 +183,12 @@ Response Example
 Delete clients(v2)
 ==================
 
-.. rest_method::  DELETE /v2/{project_id}/clients/{client_id}
+.. rest_method::  DELETE /v2/{project_id}/clients/{uuid}
 
-Delete clients.
+Delete a client.
 
-This operation deletes a certain client.
+This operation deletes a client. A ``client_id`` shared by several
+clients is rejected, use the ``uuid`` instead.
 
 Normal response codes: 204
 
@@ -189,6 +197,7 @@ Error response codes:
 - Unauthorized (401)
 - Forbidden (403)
 - Item not found (404)
+- Unprocessable Entity (422)
 
 Query Parameters
 -----------------
@@ -196,6 +205,6 @@ Query Parameters
 .. rest_parameters:: parameters.yaml
 
   - project_id: project_id_path
-  - client_id: client_id_path
+  - uuid: client_ref_path
 
 There is no response for this operation.

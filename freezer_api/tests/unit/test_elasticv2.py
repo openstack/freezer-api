@@ -938,6 +938,28 @@ class TestElasticSearchEngine_client(
             search=my_search,
             limit=15, offset=6)
 
+    def test_get_client_by_record_uuid(self):
+        # Nothing answers to that client_id, so it is read as a uuid.
+        self.eng.client_manager.search.return_value = []
+        self.eng.es.search.return_value = {
+            'hits': {'hits': [self._client_hit('node2-uuid', 'node2')]}}
+
+        res = self.eng.get_client_by_ref(project_id='tecs',
+                                         client_ref='node2-uuid')
+
+        self.assertEqual('node2', res['client']['hostname'])
+        self.eng.client_manager.get_uuid_query.assert_called_once_with(
+            project_id='tecs', record_uuid='node2-uuid')
+
+    def test_get_client_by_ref_refuses_a_client_id_with_several_records(self):
+        self.eng.client_manager.search.return_value = [
+            common.fake_client_entry_0, common.fake_client_entry_1]
+
+        self.assertRaises(exceptions.UnprocessableEntity,
+                          self.eng.get_client_by_ref,
+                          project_id='tecs',
+                          client_ref=common.fake_client_info_0['client_id'])
+
     def test_get_client_list_with_userid_and_search_return_list(self):
         self.eng.client_manager.search.return_value = [
             common.fake_client_entry_0, common.fake_client_entry_1]
@@ -989,7 +1011,8 @@ class TestElasticSearchEngine_client(
                 'hits': [
                     {
                         '_id': 'existing_id',
-                        '_source': {'project_id': 'tecs'}
+                        '_source': {'project_id': 'tecs',
+                                    'client': {'uuid': 'uuid-1'}}
                     }
                 ]
             }
@@ -998,7 +1021,9 @@ class TestElasticSearchEngine_client(
                                   user_id=common.fake_data_0_user_id,
                                   doc=common.fake_client_info_0)
 
-        self.assertEqual(common.fake_client_info_0['client_id'], res)
+        # Registration answers with the record's uuid beside its id.
+        self.assertEqual(
+            (common.fake_client_info_0['client_id'], 'uuid-1'), res)
         # Verify it was updated with partial document
         self.eng.client_manager.update.assert_called_with(
             'existing_id', mock.ANY)
@@ -1020,9 +1045,9 @@ class TestElasticSearchEngine_client(
         }
         doc = common.fake_client_info_0.copy()
         doc['description'] = 'new description'
-        res = self.eng.add_client(project_id='tecs',
-                                  user_id='user_2',
-                                  doc=doc)
+        res, _ = self.eng.add_client(project_id='tecs',
+                                     user_id='user_2',
+                                     doc=doc)
         self.assertEqual(common.fake_client_info_0['client_id'], res)
         self.eng.client_manager.update.assert_called_with(
             'existing_id', mock.ANY)
@@ -1052,7 +1077,10 @@ class TestElasticSearchEngine_client(
         res = self.eng.add_client(project_id='tecs',
                                   user_id=common.fake_data_0_user_id,
                                   doc=common.fake_client_info_0)
-        self.assertEqual(common.fake_client_info_0['client_id'], res)
+        client_id, client_uuid = res
+        self.assertEqual(common.fake_client_info_0['client_id'], client_id)
+        # A new record is named by the uuid the response carries.
+        self.assertTrue(client_uuid)
         self.eng.client_manager.insert.assert_called_with(
             mock.ANY)
 
@@ -1100,23 +1128,53 @@ class TestElasticSearchEngine_client(
         self.assertNotIn('project_id', update_body['client'])
 
     def test_add_client_different_projects_same_id(self):
-        # When is_central is False, get_search_query should be called with
-        # all_projects=False
+        # Another project's private record of the client_id is left
+        # alone, and this project gets its own.
         self.eng.es.search.return_value = {'hits': {'hits': []}}
         doc = common.fake_client_info_0.copy()
-        doc['is_central'] = False
 
-        self.eng.add_client(project_id='project_2',
-                            user_id='user_2',
+        self.eng.add_client(project_id='project_2', user_id='user_2',
                             doc=doc)
 
-        # Verify it searched only within the project
+        # Only another project's central record would conflict
         self.eng.client_manager.get_search_query.assert_called_with(
-            project_id='project_2',
-            doc_id=mock.ANY,
-            all_projects=False
-        )
+            project_id='project_2', doc_id=doc['client_id'],
+            all_projects=True,
+            search={'match_not': [{'project_id': 'project_2'}],
+                    'match': [{'client.is_central': True}]})
+        self.eng.client_manager.get_identity_query.assert_called_with(
+            project_id='project_2', client_id=doc['client_id'],
+            hostname=None)
+        self.eng.client_manager.update.assert_not_called()
         self.eng.client_manager.insert.assert_called_with(mock.ANY)
+
+    def test_add_client_refuses_another_projects_central_client_id(self):
+        hit = self._client_hit('other', None, project_id='project_1')
+        hit['_source']['client']['is_central'] = True
+        self.eng.es.search.return_value = {'hits': {'hits': [hit]}}
+
+        self.assertRaises(exceptions.DocumentExists, self.eng.add_client,
+                          project_id='project_2', user_id='user_2',
+                          doc=common.fake_client_info_0.copy())
+        self.eng.client_manager.insert.assert_not_called()
+
+    def test_identity_query_selects_one_member_of_a_client(self):
+        must = elastic.ClientTypeManagerV2.get_identity_query(
+            project_id='tecs', client_id='backup-cluster',
+            hostname='node2')['query']['filtered']['filter']['bool']['must']
+
+        self.assertIn({"term": {"client.client_id": 'backup-cluster'}}, must)
+        self.assertIn({"term": {"client.hostname": 'node2'}}, must)
+
+    def test_identity_query_without_hostname_matches_the_unnamed_member(self):
+        must = elastic.ClientTypeManagerV2.get_identity_query(
+            project_id='tecs', client_id='backup-cluster',
+            hostname=None)['query']['filtered']['filter']['bool']['must']
+
+        # Not "any hostname": a registration sending none owns the
+        # document that has none.
+        self.assertIn({"bool": {"must_not": {
+            "exists": {"field": "client.hostname"}}}}, must)
 
     def test_add_client_no_change_no_update(self):
         # Mocking es.search to return an existing document
@@ -1143,19 +1201,43 @@ class TestElasticSearchEngine_client(
         # Verify update was NOT called
         self.eng.client_manager.update.assert_not_called()
 
+    def test_add_client_refuses_duplicate_records_of_one_hostname(self):
+        # Same rule as the SQLAlchemy driver: two documents for one
+        # identity are indistinguishable, so neither is updated.
+        doc = common.get_fake_client_0()['client']
+        source = {'project_id': 'tecs',
+                  'user_id': common.fake_data_0_user_id,
+                  'client': doc}
+        self.eng.es.search.return_value = {
+            'hits': {'hits': [{'_id': 'first', '_source': source},
+                              {'_id': 'second', '_source': source}]}
+        }
+
+        self.assertRaises(exceptions.DocumentExists, self.eng.add_client,
+                          project_id='tecs',
+                          user_id=common.fake_data_0_user_id, doc=doc)
+        self.eng.client_manager.update.assert_not_called()
+        self.eng.client_manager.insert.assert_not_called()
+
+    def _client_hit(self, doc_id, hostname, project_id='tecs'):
+        client = dict(common.get_fake_client_0()['client'],
+                      hostname=hostname, uuid=doc_id)
+        return {'_id': doc_id,
+                '_source': {'project_id': project_id,
+                            'user_id': common.fake_data_0_user_id,
+                            'client': client}}
+
     def test_delete_client_ok(self):
-        self.eng.client_manager.delete.return_value = (
-            common.fake_client_info_0['client_id']
-        )
+        self.eng.es.search.return_value = {
+            'hits': {'hits': [self._client_hit('only', 'node1')]}}
+
         res = self.eng.delete_client(project_id='tecs',
                                      user_id=common.fake_data_0_user_id,
-                                     client_id=common.fake_client_info_0[
+                                     client_ref=common.fake_client_info_0[
                                          'client_id'])
+
         self.assertEqual(common.fake_client_info_0['client_id'], res)
-        self.eng.client_manager.delete.assert_called_with(
-            project_id='tecs',
-            doc_id=common.fake_client_info_0['client_id']
-        )
+        self.eng.client_manager.delete_by_id.assert_called_once_with('only')
 
     def test_add_client_ignores_user_id_in_doc(self):
         self.eng.es.search.return_value = {'hits': {'hits': []}}
@@ -1168,24 +1250,51 @@ class TestElasticSearchEngine_client(
         self.assertEqual(common.fake_data_0_user_id, call_args[0]['user_id'])
 
     def test_delete_client_cross_project_fails(self):
-        self.eng.client_manager.delete.side_effect = (
-            exceptions.DocumentNotFound('Document not found')
-        )
+        self.eng.es.search.return_value = {'hits': {'hits': []}}
         self.assertRaises(exceptions.DocumentNotFound,
                           self.eng.delete_client,
                           project_id='other_project',
                           user_id='user_2',
-                          client_id=common.fake_client_info_0['client_id'])
+                          client_ref=common.fake_client_info_0['client_id'])
+        self.eng.client_manager.delete_by_id.assert_not_called()
+
+    def test_delete_client_refuses_a_client_id_with_several_records(self):
+        # Removing one scheduler must never remove its siblings.
+        self.eng.es.search.return_value = {
+            'hits': {'hits': [self._client_hit('first', 'node1'),
+                              self._client_hit('second', 'node2')]}}
+
+        self.assertRaises(exceptions.UnprocessableEntity,
+                          self.eng.delete_client,
+                          project_id='tecs',
+                          user_id=common.fake_data_0_user_id,
+                          client_ref=common.fake_client_info_0['client_id'])
+        self.eng.client_manager.delete_by_id.assert_not_called()
+
+    def test_delete_client_by_record_uuid(self):
+        # Nothing answers to that client_id, so it is read as a uuid.
+        self.eng.es.search.side_effect = [
+            {'hits': {'hits': []}},
+            {'hits': {'hits': [self._client_hit('node2-uuid', 'node2')]}}]
+
+        self.eng.delete_client(project_id='tecs',
+                               user_id=common.fake_data_0_user_id,
+                               client_ref='node2-uuid')
+
+        self.eng.client_manager.delete_by_id.assert_called_once_with(
+            'node2-uuid')
 
     def test_delete_client_raises_when_es_delete_raises(self):
-        self.eng.client_manager.delete.side_effect = (
+        self.eng.es.search.return_value = {
+            'hits': {'hits': [self._client_hit('only', 'node1')]}}
+        self.eng.client_manager.delete_by_id.side_effect = (
             exceptions.StorageEngineError()
         )
         self.assertRaises(exceptions.StorageEngineError,
                           self.eng.delete_client,
                           project_id='tecs',
                           user_id=common.fake_data_0_user_id,
-                          client_id=common.fake_client_info_0['client_id'])
+                          client_ref=common.fake_client_info_0['client_id'])
 
 
 class TestElasticSearchEngine_job(common.FreezerBaseTestCase, ElasticSearchDB):

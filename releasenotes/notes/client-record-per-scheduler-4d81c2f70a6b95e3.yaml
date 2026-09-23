@@ -1,0 +1,26 @@
+---
+features:
+  - |
+    Registering a client returns the ``uuid`` of the record along with
+    its ``client_id``.
+  - |
+    ``GET`` and ``DELETE /v2/{project_id}/clients/{uuid}`` accept a
+    client ``uuid`` as well as a ``client_id``.
+
+upgrade:
+  - |
+    A client is identified by its project, ``client_id`` and
+    ``hostname``. Several schedulers can register under one
+    ``client_id``, each with its own record. Before, a second scheduler
+    took over the record of the first one.
+  - |
+    A central ``client_id`` is unique across all projects. A central
+    registration is rejected if another project uses the ``client_id``,
+    and any registration is rejected if another project uses it as a
+    central client.
+  - |
+    A registration with a ``uuid`` that has no record is rejected as
+    not found. Register without the ``uuid`` to get a new record.
+  - |
+    ``GET`` and ``DELETE`` with a ``client_id`` shared by several
+    clients are rejected as unprocessable. Use the ``uuid`` instead.

@@ -582,7 +582,10 @@ client_info = {
         "id": "hostname",
         "pattern": fqdn_regex,
         "type": "string",
-        "description": "The hostname of the client machine."
+        "description": (
+            "The hostname of the client machine. With the client ID it "
+            "uniquely identifies one freezer-scheduler within the project."
+        )
     },
     "description": {
         "id": "description",

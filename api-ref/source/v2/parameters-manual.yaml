@@ -22,6 +22,12 @@ backup_id_path:
   description: |
     The UUID of the backup.
 
+client_ref_path:
+  type: string
+  in: query
+  required: true
+  description: |
+    The client ``uuid`` or ``client_id``.
 client_id_path:
   type: string
   in: query

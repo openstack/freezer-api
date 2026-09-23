@@ -464,6 +464,24 @@ def decode_capability(db_field):
     return decoded
 
 
+def _client_document(client):
+    return {'project_id': client.project_id,
+            'user_id': client.user_id,
+            'client': {'uuid': client.uuid,
+                       'hostname': client.hostname,
+                       'client_id': client.client_id,
+                       'is_central': client.is_central,
+                       'description': client.description,
+                       'supported_actions': decode_capability(
+                           client.supported_actions),
+                       'supported_modes': decode_capability(
+                           client.supported_modes),
+                       'supported_storages': decode_capability(
+                           client.supported_storages),
+                       'supported_engines': decode_capability(
+                           client.supported_engines)}}
+
+
 def get_client(project_id=None, client_id=None, offset=0,
                limit=100, search=None):
 
@@ -477,23 +495,7 @@ def get_client(project_id=None, client_id=None, offset=0,
                                           limit=limit, search=search)
 
     for client in result:
-        clientmap = {}
-        clientmap['project_id'] = client.project_id
-        clientmap['user_id'] = client.user_id
-        clientmap['client'] = {'uuid': client.uuid,
-                               'hostname': client.hostname,
-                               'client_id': client.client_id,
-                               'is_central': client.is_central,
-                               'description': client.description,
-                               'supported_actions': decode_capability(
-                                   client.supported_actions),
-                               'supported_modes': decode_capability(
-                                   client.supported_modes),
-                               'supported_storages': decode_capability(
-                                   client.supported_storages),
-                               'supported_engines': decode_capability(
-                                   client.supported_engines)}
-        clients.append(clientmap)
+        clients.append(_client_document(client))
 
     # If search opt is wrong, filter will not work,
     # return all tuples.
@@ -503,30 +505,149 @@ def get_client(project_id=None, client_id=None, offset=0,
     return clients
 
 
-def add_client(user_id, doc, project_id=None):
+def get_client_by_ref(project_id, client_ref):
+    """The client client_ref names, as a client_id or a uuid, or None.
 
+    Only for showing a client: jobs name their client by client_id
+    alone, so they use get_client.
+    """
+    records = _client_records(client_ref, project_id=project_id,
+                              with_central=True)
+    if len(records) > 1:
+        raise freezer_api_exc.UnprocessableEntity(
+            message='Multiple clients found for client_id {0}. Use uuid '
+                    'to identify the client.'.format(client_ref))
+    return _client_document(records[0]) if records else None
+
+
+def _client_records(client_ref, project_id=None, with_central=False):
+    """Records named by client_ref, as either their client_id or their uuid.
+
+    Only project_id's records, plus every central one if with_central;
+    all projects' when project_id is None.
+    """
+    with session_for_read() as session:
+        query = model_query(session, models.Client).filter(or_(
+            models.Client.client_id == client_ref,
+            models.Client.uuid == client_ref))
+        if project_id is not None:
+            in_scope = models.Client.project_id == project_id
+            if with_central:
+                in_scope = or_(in_scope, models.Client.is_central.is_(True))
+            query = query.filter(in_scope)
+        return query.all()
+
+
+def _find_client_record(client_id, project_id, hostname, is_central):
+    """The record of this project this registration refers to, or None.
+
+    Every record of the client_id is read at once, because the same rows
+    answer both of a registration's questions: whether the client_id is
+    another project's, and which record it owns. A client_id names one
+    cluster, so this is a handful of rows. Of other projects' records only
+    central ones are read, unless this registration is central itself.
+    """
+    records = _client_records(client_id,
+                              project_id=None if is_central else project_id,
+                              with_central=True)
+
+    # A central client is visible to every project, so its client_id is
+    # one client everywhere: no other project may register it, and it
+    # may not be registered centrally while another project holds it.
+    if any(is_central or r.is_central
+           for r in records if r.project_id != project_id):
+        raise freezer_api_exc.DocumentExists(
+            message='Client {0} is already registered by another '
+                    'project'.format(client_id))
+
+    identity = (project_id, client_id, hostname)
+    owned = [r for r in records
+             if (r.project_id, r.client_id, r.hostname) == identity]
+    if len(owned) > 1:
+        # Only a registration race can produce this. The records are
+        # indistinguishable, so updating one would leave the other
+        # stale.
+        raise freezer_api_exc.DocumentExists(
+            message='More than one client record found for client {0}. '
+                    'Remove the duplicate records to update.'
+                    .format(client_id))
+    return owned[0] if owned else None
+
+
+def _update_existing_client(existing, values, client_id, user_id, project_id):
+    update_values = {
+        'description': values['description'],
+        'supported_actions': values['supported_actions'],
+        'supported_modes': values['supported_modes'],
+        'supported_storages': values['supported_storages'],
+        'supported_engines': values['supported_engines'],
+    }
+
+    changed = any(getattr(existing, k) != v
+                  for k, v in update_values.items())
+    if not changed:
+        LOG.info('Client registration unchanged, '
+                 'client_id: {0}'.format(client_id))
+        return existing.uuid
+
+    _update_client_by_uuid(existing.uuid, project_id,
+                           dict(update_values, user_id=user_id))
+    LOG.info('Client updated, client_id: {0}'.format(client_id))
+    return existing.uuid
+
+
+@db_api.wrap_db_retry(max_retries=50, retry_interval=0.5,
+                      inc_retry_interval=False, retry_on_deadlock=True)
+def _update_client_by_uuid(record_uuid, project_id, values):
+    values = dict(values, updated_at=timeutils.utcnow())
+    try:
+        with session_for_write() as session:
+            result = model_query(
+                session, models.Client, project_id=project_id).filter_by(
+                    uuid=record_uuid).update(values)
+    except db_exc.DBError:
+        message = "Database operation failed."
+        LOG.exception(message)
+        raise freezer_api_exc.StorageEngineError(message=message)
+    if not result:
+        raise freezer_api_exc.DocumentNotFound(
+            message='Client {0} not found'.format(record_uuid))
+
+
+def _create_new_client(values, client_id):
+    client = models.Client()
+    # 'uuid' names one record and is what the API answers with; a
+    # cluster's members share a client_id, not this. 'id' is the
+    # primary key, kept equal to it, and the caller picks neither.
+    client_uuid = uuid.uuid4().hex
+    values['id'] = client_uuid
+    values['uuid'] = client_uuid
+    client.update(values)
+    add_tuple(tuple=client)
+    LOG.info('Client registered, client_id: {0}'.format(client_id))
+    return client_uuid
+
+
+def add_client(user_id, doc, project_id=None):
+    """
+    Register a new client. If the client already exists, update it.
+    """
+    # Read before ClientDoc.create, which fills one in when none was
+    # sent, so this is the caller's own uuid or nothing.
+    requested_uuid = doc.get('uuid')
     client_doc = utilsv2.ClientDoc.create(doc, project_id, user_id)
     client_id = client_doc['client']['client_id']
-    values = {}
     client_json = client_doc.get('client', {})
     is_central = doc.get('is_central', False)
     hostname = client_json.get('hostname', None)
-
-    existing_client_uuid = None
-    if is_central:
-        # Central clients must be unique across all projects to prevent
-        # identity hijacking. We check the identity pair (client_id, hostname)
-        # globally.
-        with session_for_read() as session:
-            query = model_query(session, models.Client).filter_by(
-                client_id=client_id, hostname=hostname)
-            existing = query.first()
-    else:
-        result = get_client_byid(client_id, project_id=project_id)
-        existing = result[0] if result else None
-
-    if existing:
-        existing_client_uuid = existing.uuid
+    existing = _find_client_record(client_id, project_id, hostname, is_central)
+    if existing is None and requested_uuid:
+        # A scheduler sends the uuid it was given; no record answering to
+        # it means that record is gone, which it has to be told rather
+        # than handed a new one under the old name.
+        raise freezer_api_exc.DocumentNotFound(
+            message='No client record with uuid {0}. Register without a '
+                    'uuid to be given a new record.'.format(requested_uuid))
 
     values = {}
     values['project_id'] = project_id
@@ -544,84 +665,44 @@ def add_client(user_id, doc, project_id=None):
         client_json.get('supported_engines', SUPPORTED_ENGINES))
     values['is_central'] = is_central
 
-    if existing_client_uuid:
-        # Update existing client
-        # We only update description and capabilities, NOT the owner or
-        # identity
-        update_values = {
-            'description': values['description'],
-            'supported_actions': values['supported_actions'],
-            'supported_modes': values['supported_modes'],
-            'supported_storages': values['supported_storages'],
-            'supported_engines': values['supported_engines'],
-        }
-
-        # Check ownership first.
-        # Otherwise it will respond with 200 while not touching the data
-        if existing.project_id != project_id:
-            raise freezer_api_exc.DocumentExists(
-                message='Client {0} is already registered by another project'
-                        .format(client_id))
-
-        changed = any(getattr(existing, k) != v
-                      for k, v in update_values.items())
-        if not changed:
-            LOG.info('Client registration unchanged, '
-                     'client_id: {0}'.format(client_id))
-            return client_id
-
-        # update_tuple filters by project_id/user_id. If the existing client
-        # belongs to another project (possible with central clients), it will
-        # raise DocumentNotFound.
-        try:
-            update_tuple(tablename=models.Client, user_id=user_id,
-                         tuple_id=existing_client_uuid,
-                         tuple_values=update_values,
-                         project_id=project_id)
-            LOG.info('Client updated, client_id: {0}'.format(client_id))
-        except freezer_api_exc.DocumentNotFound:
-            # If we found it globally but couldn't update it locally,
-            # it's owned by someone else
-            raise freezer_api_exc.DocumentExists(
-                message='Client {0} is already registered by '
-                        'another project'.format(client_id))
-    else:
-        # Create new client
-        client = models.Client()
-        values['id'] = client_json.get('uuid', uuid.uuid4().hex)
-        values['uuid'] = values['id']
-        client.update(values)
-        add_tuple(tuple=client)
-        LOG.info('Client registered, client_id: {0}'.format(client_id))
-
-    return client_id
-
-
-def delete_client(user_id, client_id, project_id=None):
-
-    existing = get_client(project_id=project_id,
-                          client_id=client_id)
-
     if existing:
-        client_info = existing[0]
-        if client_info.get('project_id') != project_id:
-            raise freezer_api_exc.AccessForbidden(
-                "You are not permitted to delete this client"
-            )
-
-        clientt = client_info.get('client')
-        clientid = clientt.get('uuid')
-        delete_tuple(tablename=models.Client, user_id=user_id,
-                     tuple_id=clientid, project_id=project_id)
-        LOG.info('Client delete, client_id: {0} deleted'.
-                 format(client_id))
+        # We do NOT update the owner or identity
+        client_uuid = _update_existing_client(
+            existing, values, client_id, user_id, project_id)
     else:
-        LOG.info('Client delete, client_id: {0} not found'.
-                 format(client_id))
+        client_uuid = _create_new_client(values, client_id)
+
+    return client_id, client_uuid
+
+
+def delete_client(user_id, client_ref, project_id=None):
+    """Delete one client record, named by its client_id or by its uuid.
+
+    A client_id shared by several records is refused, so deleting one
+    scheduler never deletes its siblings.
+    """
+    # Only records the caller can already see are read, so another
+    # project's private client reads as missing.
+    records = _client_records(client_ref, project_id=project_id,
+                              with_central=True)
+    if not records:
+        LOG.info('Client delete, {0} not found'.format(client_ref))
         raise freezer_api_exc.DocumentNotFound(
-            message='Client not found with ID {0}'.format(client_id)
-        )
-    return client_id
+            message='Client {0} not found'.format(client_ref))
+
+    owned = [r for r in records if r.project_id == project_id]
+    if not owned:
+        raise freezer_api_exc.AccessForbidden(
+            'You are not permitted to delete client {0}'.format(client_ref))
+    if len(owned) > 1:
+        raise freezer_api_exc.UnprocessableEntity(
+            message='Multiple clients found for client_id {0}. Use uuid '
+                    'to identify the client to remove.'.format(client_ref))
+
+    _update_client_by_uuid(owned[0].uuid, project_id,
+                           models.Client.delete_values())
+    LOG.info('Client delete, record {0} deleted'.format(owned[0].uuid))
+    return client_ref
 
 
 def delete_action(user_id: str, action_id: str,
