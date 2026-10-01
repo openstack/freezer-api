@@ -55,7 +55,7 @@ class TestDBSecuritySanitization(base.DbTestCase):
 
             ex = self.assertRaises(freezer_api_exc.DocumentExists,
                                    sqlalchemy_api.update_tuple,
-                                   models.Action, 'user1', 'id1', {})
+                                   models.Action, 'id1', {})
 
             self.assertNotIn("Violated Constraint Details", str(ex))
             self.assertEqual("Update failed: document already exists.",

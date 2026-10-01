@@ -147,7 +147,6 @@ class TestSessionsResource(common.FreezerBaseTestCase):
                                common.fake_session_0['project_id'],
                                common.fake_session_0['session_id'])
         self.mock_db.update_session.assert_called_with(
-            user_id=common.fake_session_0['user_id'],
             project_id=common.fake_session_0['project_id'],
             session_id=common.fake_session_0['session_id'],
             patch_doc=patch_doc)
@@ -440,7 +439,6 @@ class TestSessionsJobs(common.FreezerBaseTestCase):
                              session['session_id'],
                              job['job_id'])
         self.mock_db.update_session.assert_called_with(
-            user_id=session['user_id'],
             project_id=session['project_id'],
             session_id=session['session_id'],
             patch_doc=session_update_doc)

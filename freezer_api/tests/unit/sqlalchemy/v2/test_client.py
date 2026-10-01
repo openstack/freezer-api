@@ -531,7 +531,7 @@ class DbClientTestCase(base.DbTestCase):
         update_doc['user_id'] = 'malicious_user'
         update_doc['description'] = 'Updated description'
 
-        self.dbapi.add_client(user_id='original_user',
+        self.dbapi.add_client(user_id='other_user',
                               doc=update_doc,
                               project_id='original_project')
 

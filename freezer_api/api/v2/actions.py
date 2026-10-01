@@ -88,10 +88,8 @@ class ActionsResource(resource.BaseResource):
     def on_patch(self, req, resp, project_id, action_id):
         # PATCH /v2/{project_id}/actions/{action_id}
         # updates the specified action
-        user_id = req.context.user_id
         doc = self.json_body(req)
         new_version = self.db.update_action(project_id=project_id,
-                                            user_id=user_id,
                                             action_id=action_id,
                                             patch_doc=doc)
         resp.media = {'action_id': action_id, 'version': new_version}

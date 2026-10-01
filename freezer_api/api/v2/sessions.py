@@ -88,10 +88,8 @@ class SessionsResource(resource.BaseResource):
     def on_patch(self, req, resp, project_id, session_id):
         # PATCH /v2/{project_id}/sessions/{session_id}
         # Updates the specified session
-        user_id = req.context.user_id
         doc = self.json_body(req)
         new_version = self.db.update_session(project_id=project_id,
-                                             user_id=user_id,
                                              session_id=session_id,
                                              patch_doc=doc)
         resp.media = {'session_id': session_id, 'version': new_version}
@@ -139,9 +137,7 @@ class SessionsAction(resource.BaseResource):
         session.execute_action(action, params)
 
         if session.need_update:
-            user_id = req.context.user_id
             self.db.update_session(project_id=project_id,
-                                   user_id=user_id,
                                    session_id=session_id,
                                    patch_doc=session.doc)
         resp.status = falcon.HTTP_202
@@ -317,7 +313,6 @@ class SessionsJob(resource.BaseResource):
         }
 
         self.db.update_session(project_id=project_id,
-                               user_id=user_id,
                                session_id=session_id,
                                patch_doc=session_update_doc)
         # --- update job object

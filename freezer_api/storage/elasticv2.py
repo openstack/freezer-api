@@ -451,7 +451,7 @@ class ElasticSearchEngineV2(object):
         return self.backup_manager.delete(project_id=project_id,
                                           doc_id=backup_id)
 
-    def update_backup(self, user_id, backup_id, patch_doc, project_id=None):
+    def update_backup(self, backup_id, patch_doc, project_id=None):
         backup = self.get_backup(project_id=project_id, backup_id=backup_id)
         if not backup:
             raise freezer_api_exc.DocumentNotFound(
@@ -464,7 +464,6 @@ class ElasticSearchEngineV2(object):
 
         status = valid_patch.get('status', backup.get('status', 'available'))
         doc_body = {
-            'user_id': user_id,
             'status': status,
             'backup_metadata': existing_metadata
         }
@@ -661,7 +660,6 @@ class ElasticSearchEngineV2(object):
 
     def update_job(self, user_id, job_id, patch_doc, project_id):
         valid_patch = utils.JobDoc.create_patch(patch_doc)
-        valid_patch['user_id'] = user_id
 
         # check that document exists
         assert (self.job_manager.get(project_id=project_id,
@@ -688,8 +686,9 @@ class ElasticSearchEngineV2(object):
 
     def replace_job(self, user_id, job_id, doc, project_id):
         try:
-            self.job_manager.get(project_id=project_id,
-                                 doc_id=job_id)
+            existing = self.job_manager.get(project_id=project_id,
+                                            doc_id=job_id)
+            user_id = existing.get('user_id', user_id)
         except freezer_api_exc.DocumentNotFound:
             pass
 
@@ -733,9 +732,8 @@ class ElasticSearchEngineV2(object):
                                           project_id=project_id
                                           )
 
-    def update_action(self, user_id, action_id, patch_doc, project_id):
+    def update_action(self, action_id, patch_doc, project_id):
         valid_patch = utils.ActionDoc.create_patch(patch_doc)
-        valid_patch['user_id'] = user_id
 
         # check that document exists
         assert (self.action_manager.get(project_id=project_id,
@@ -747,12 +745,12 @@ class ElasticSearchEngineV2(object):
         return version
 
     def replace_action(self, user_id, action_id, doc, project_id):
-        # check that no document exists with
-        # same action_id and different user_id
+        # ensure the owner is not updated
         try:
-            self.action_manager.get(doc_id=action_id,
-                                    project_id=project_id
-                                    )
+            existing = self.action_manager.get(doc_id=action_id,
+                                               project_id=project_id
+                                               )
+            user_id = existing.get('user_id', user_id)
         except freezer_api_exc.DocumentNotFound:
             pass
 
@@ -791,9 +789,8 @@ class ElasticSearchEngineV2(object):
         return self.session_manager.delete(doc_id=session_id,
                                            project_id=project_id)
 
-    def update_session(self, user_id, session_id, patch_doc, project_id):
+    def update_session(self, session_id, patch_doc, project_id):
         valid_patch = utils.SessionDoc.create_patch(patch_doc)
-        valid_patch['user_id'] = user_id
 
         # check that document exists
         assert (self.session_manager.get(doc_id=session_id,
@@ -805,11 +802,11 @@ class ElasticSearchEngineV2(object):
         return version
 
     def replace_session(self, user_id, session_id, doc, project_id):
-        # check that no document exists with
-        # same session_id and different user_id
+        # ensure the owner is not updated
         try:
-            self.session_manager.get(doc_id=session_id,
-                                     project_id=project_id)
+            existing = self.session_manager.get(doc_id=session_id,
+                                                project_id=project_id)
+            user_id = existing.get('user_id', user_id)
         except freezer_api_exc.DocumentNotFound:
             pass
 

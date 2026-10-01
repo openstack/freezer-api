@@ -223,10 +223,9 @@ def add_tuple(tuple):
 
 @db_api.wrap_db_retry(max_retries=50, retry_interval=0.5,
                       inc_retry_interval=False, retry_on_deadlock=True)
-def update_tuple(tablename, user_id, tuple_id, tuple_values, project_id=None):
+def update_tuple(tablename, tuple_id, tuple_values, project_id=None):
 
     tuple_values = dict(tuple_values)
-    tuple_values['user_id'] = user_id
     tuple_values['updated_at'] = timeutils.utcnow()
 
     with session_for_write() as session:
@@ -262,7 +261,6 @@ def update_tuple(tablename, user_id, tuple_id, tuple_values, project_id=None):
 def replace_tuple(tablename, user_id, tuple_id, tuple_values, project_id=None):
 
     tuple_values = dict(tuple_values)
-    tuple_values['user_id'] = user_id
     tuple_values['updated_at'] = timeutils.utcnow()
 
     with session_for_write() as session:
@@ -271,6 +269,7 @@ def replace_tuple(tablename, user_id, tuple_id, tuple_values, project_id=None):
             query = query.filter_by(id=tuple_id)
             result = query.update(tuple_values)
             if not result:
+                tuple_values['user_id'] = user_id
                 tuplet = tablename()
                 tuplet.update(tuple_values)
                 tuplet.save(session=session)
@@ -575,7 +574,7 @@ def _find_client_record(client_id, project_id, hostname, is_central):
     return owned[0] if owned else None
 
 
-def _update_existing_client(existing, values, client_id, user_id, project_id):
+def _update_existing_client(existing, values, client_id, project_id):
     update_values = {
         'description': values['description'],
         'supported_actions': values['supported_actions'],
@@ -591,8 +590,7 @@ def _update_existing_client(existing, values, client_id, user_id, project_id):
                  'client_id: {0}'.format(client_id))
         return existing.uuid
 
-    _update_client_by_uuid(existing.uuid, project_id,
-                           dict(update_values, user_id=user_id))
+    _update_client_by_uuid(existing.uuid, project_id, update_values)
     LOG.info('Client updated, client_id: {0}'.format(client_id))
     return existing.uuid
 
@@ -669,7 +667,7 @@ def add_client(user_id, doc, project_id=None):
     if existing:
         # We do NOT update the owner or identity
         client_uuid = _update_existing_client(
-            existing, values, client_id, user_id, project_id)
+            existing, values, client_id, project_id)
     else:
         client_uuid = _create_new_client(values, client_id)
 
@@ -879,7 +877,7 @@ def search_action(project_id=None, offset=0,
     return actions
 
 
-def update_action(user_id, action_id, patch_doc, project_id=None):
+def update_action(action_id, patch_doc, project_id=None):
     # changes in user_id or action_id are not allowed
     valid_patch = utilsv2.ActionDoc.create_patch(patch_doc)
 
@@ -892,7 +890,6 @@ def update_action(user_id, action_id, patch_doc, project_id=None):
 
     values['project_id'] = project_id
     values['id'] = action_id
-    values['user_id'] = user_id
 
     values['max_retries'] = valid_patch.get('max_retries', None)
     values['max_retries_interval'] = valid_patch.\
@@ -905,7 +902,7 @@ def update_action(user_id, action_id, patch_doc, project_id=None):
     values['actionmode'] = freezer_action.get('mode', None)
     values['backup_metadata'] = json_utils.json_encode(freezer_action)
 
-    update_tuple(tablename=models.Action, user_id=user_id, tuple_id=action_id,
+    update_tuple(tablename=models.Action, tuple_id=action_id,
                  tuple_values=values, project_id=project_id)
 
     return action_id
@@ -922,7 +919,6 @@ def replace_action(user_id, action_id, doc, project_id=None):
 
     values['project_id'] = project_id
     values['id'] = action_id
-    values['user_id'] = user_id
 
     values['max_retries'] = valid_doc.get('max_retries', None)
     values['max_retries_interval'] = valid_doc.\
@@ -1295,7 +1291,7 @@ def update_job(user_id: str, job_id: str, patch_doc: dict,
                 freezer_actions=[r.freezer_action for r in resolved_actions],
                 client_id=client_id)
 
-        update_tuple(tablename=models.Job, user_id=user_id, tuple_id=job_id,
+        update_tuple(tablename=models.Job, tuple_id=job_id,
                      tuple_values=values, project_id=project_id)
 
         if resolved_actions is not None:
@@ -1316,7 +1312,6 @@ def replace_job(user_id: str, job_id: str, doc: dict,
 
     values['id'] = job_id
     values['project_id'] = project_id
-    values['user_id'] = user_id
     values['schedule'] = json_utils.\
         json_encode(valid_doc.pop('job_schedule', ''))
     values['client_id'] = valid_doc.get('client_id', '')
@@ -1404,7 +1399,7 @@ def delete_backup(user_id, backup_id, project_id=None):
     return tupleid
 
 
-def update_backup(user_id, backup_id, patch_doc, project_id=None):
+def update_backup(backup_id, patch_doc, project_id=None):
 
     valid_patch = utilsv2.BackupMetadataDoc.create_patch(patch_doc)
 
@@ -1425,7 +1420,7 @@ def update_backup(user_id, backup_id, patch_doc, project_id=None):
     if 'job_id' in existing_metadata:
         values['job_id'] = existing_metadata['job_id']
 
-    update_tuple(tablename=models.Backup, user_id=user_id,
+    update_tuple(tablename=models.Backup,
                  tuple_id=backup_id, tuple_values=values,
                  project_id=project_id)
 
@@ -1531,7 +1526,7 @@ def add_session(user_id, doc, project_id=None):
     return session_id
 
 
-def update_session(user_id, session_id, patch_doc, project_id=None):
+def update_session(session_id, patch_doc, project_id=None):
 
     valid_patch = utilsv2.SessionDoc.create_patch(patch_doc)
 
@@ -1556,7 +1551,7 @@ def update_session(user_id, session_id, patch_doc, project_id=None):
         else:
             values[key] = valid_patch.get(key, None)
 
-    update_tuple(tablename=models.Session, user_id=user_id,
+    update_tuple(tablename=models.Session,
                  tuple_id=session_id, tuple_values=values,
                  project_id=project_id)
 
@@ -1572,7 +1567,6 @@ def replace_session(user_id, session_id, doc, project_id=None):
 
     values['id'] = session_id
     values['project_id'] = project_id
-    values['user_id'] = user_id
     values['schedule'] = json_utils.\
         json_encode(valid_doc.get('schedule', None))
     values['job'] = json_utils.json_encode(valid_doc.get('jobs', None))

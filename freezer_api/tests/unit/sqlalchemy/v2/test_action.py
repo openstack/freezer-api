@@ -111,8 +111,7 @@ class DbActionTestCase(base.DbTestCase):
 
         patch_doc = copy.deepcopy(self.fake_action_2)
 
-        result = self.dbapi.update_action(user_id=self.fake_user_id,
-                                          project_id=self.fake_project_id,
+        result = self.dbapi.update_action(project_id=self.fake_project_id,
                                           patch_doc=patch_doc,
                                           action_id=action_id)
 
@@ -195,14 +194,25 @@ class DbActionTestCase(base.DbTestCase):
                                           project_id=self.fake_project_id)
         patch_doc = {'user_id': 'spoofed_user_id',
                      'max_retries': 5}
-        self.dbapi.update_action(user_id=self.fake_user_id,
-                                 action_id=action_id,
+        self.dbapi.update_action(action_id=action_id,
                                  patch_doc=patch_doc,
                                  project_id=self.fake_project_id)
         result = self.dbapi.get_action(project_id=self.fake_project_id,
                                        action_id=action_id)
         self.assertEqual(result.get('user_id'), self.fake_user_id)
         self.assertEqual(result.get('max_retries'), 5)
+
+    def test_update_action_by_other_user_keeps_owner(self):
+        action_doc = copy.deepcopy(self.fake_action_0)
+        action_id = self.dbapi.add_action(user_id=self.fake_user_id,
+                                          doc=action_doc,
+                                          project_id=self.fake_project_id)
+        self.dbapi.update_action(action_id=action_id,
+                                 patch_doc={'max_retries': 5},
+                                 project_id=self.fake_project_id)
+        result = self.dbapi.get_action(project_id=self.fake_project_id,
+                                       action_id=action_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
 
     def test_update_action_cross_project_fails(self):
         action_doc = copy.deepcopy(self.fake_action_0)
@@ -212,7 +222,6 @@ class DbActionTestCase(base.DbTestCase):
         patch_doc = {'max_retries': 5}
         self.assertRaises(freezer_api_exc.DocumentNotFound,
                           self.dbapi.update_action,
-                          user_id='user_2',
                           action_id=action_id,
                           patch_doc=patch_doc,
                           project_id='other_project')
@@ -220,6 +229,28 @@ class DbActionTestCase(base.DbTestCase):
                                        action_id=action_id)
         self.assertEqual(result.get('max_retries'),
                          self.fake_action_0.get('max_retries'))
+
+    def test_replace_action_by_other_user_keeps_owner(self):
+        action_doc = copy.deepcopy(self.fake_action_0)
+        action_id = self.dbapi.add_action(user_id=self.fake_user_id,
+                                          doc=action_doc,
+                                          project_id=self.fake_project_id)
+        self.dbapi.replace_action(user_id='other_user_id',
+                                  action_id=action_id,
+                                  doc=copy.deepcopy(self.fake_action_2),
+                                  project_id=self.fake_project_id)
+        result = self.dbapi.get_action(project_id=self.fake_project_id,
+                                       action_id=action_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
+
+    def test_replace_action_new_sets_owner(self):
+        self.dbapi.replace_action(user_id='other_user_id',
+                                  action_id='new_action_id',
+                                  doc=copy.deepcopy(self.fake_action_2),
+                                  project_id=self.fake_project_id)
+        result = self.dbapi.get_action(project_id=self.fake_project_id,
+                                       action_id='new_action_id')
+        self.assertEqual('other_user_id', result.get('user_id'))
 
     def test_replace_action_cross_project_fails(self):
         action_doc = copy.deepcopy(self.fake_action_0)

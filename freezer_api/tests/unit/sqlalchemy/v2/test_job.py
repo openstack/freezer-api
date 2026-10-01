@@ -253,6 +253,19 @@ class DbJobTestCase(base.DbTestCase):
                                     job_id=job_id)
         self.assertEqual(result.get('user_id'), self.fake_user_id)
 
+    def test_update_job_by_other_user_keeps_owner(self):
+        job_doc = copy.deepcopy(self.fake_job_0)
+        job_id = self.dbapi.add_job(user_id=self.fake_user_id,
+                                    doc=job_doc,
+                                    project_id=self.fake_project_id)
+        self.dbapi.update_job(user_id='other_user_id',
+                              job_id=job_id,
+                              patch_doc={'description': 'updated_desc'},
+                              project_id=self.fake_project_id)
+        result = self.dbapi.get_job(project_id=self.fake_project_id,
+                                    job_id=job_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
+
     def test_update_job_cross_project_fails(self):
         job_doc = copy.deepcopy(self.fake_job_0)
         job_id = self.dbapi.add_job(user_id=self.fake_user_id,

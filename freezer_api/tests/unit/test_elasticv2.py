@@ -826,15 +826,13 @@ class TestElasticSearchEngineV2_backup(
             common.fake_data_0_wrapped_backup_metadata
         )
         self.eng.backup_manager.update.return_value = 1
-        res = self.eng.update_backup(user_id=common.fake_data_0_user_id,
-                                     backup_id=common.fake_data_0_backup_id,
+        res = self.eng.update_backup(backup_id=common.fake_data_0_backup_id,
                                      patch_doc={'status': 'available'},
                                      project_id='tecs')
         self.assertEqual(common.fake_data_0_backup_id, res)
         self.eng.backup_manager.update.assert_called_with(
             common.fake_data_0_backup_id,
             {
-                'user_id': common.fake_data_0_user_id,
                 'status': 'available',
                 'backup_metadata':
                     common.fake_data_0_wrapped_backup_metadata[
@@ -852,34 +850,23 @@ class TestElasticSearchEngineV2_backup(
         call_args = self.eng.backup_manager.insert.call_args[0]
         self.assertEqual(common.fake_data_0_user_id, call_args[0]['user_id'])
 
-    def test_update_backup_ignores_user_id_in_patch_and_updates_user_id(self):
+    def test_update_backup_ignores_user_id_in_patch(self):
         self.eng.backup_manager.get.return_value = (
             common.fake_data_0_wrapped_backup_metadata
         )
         self.eng.backup_manager.update.return_value = 1
-        res = self.eng.update_backup(user_id='user_2',
-                                     backup_id=common.fake_data_0_backup_id,
-                                     patch_doc={'user_id': 'spoofed_user_id',
-                                                'status': 'available'},
-                                     project_id='tecs')
-        self.assertEqual(common.fake_data_0_backup_id, res)
-        self.eng.backup_manager.update.assert_called_with(
-            common.fake_data_0_backup_id,
-            {
-                'user_id': 'user_2',
-                'status': 'available',
-                'backup_metadata':
-                    common.fake_data_0_wrapped_backup_metadata[
-                        'backup_metadata']
-            }
-        )
+        self.eng.update_backup(backup_id=common.fake_data_0_backup_id,
+                               patch_doc={'user_id': 'spoofed_user_id',
+                                          'status': 'available'},
+                               project_id='tecs')
+        update_body = self.eng.backup_manager.update.call_args[0][1]
+        self.assertNotIn('user_id', update_body)
 
     def test_update_backup_cross_project_fails(self):
         self.eng.backup_manager.get.side_effect = exceptions.AccessForbidden(
             'Cross-project access forbidden')
         self.assertRaises(exceptions.AccessForbidden,
                           self.eng.update_backup,
-                          user_id=common.fake_data_0_user_id,
                           backup_id=common.fake_data_0_backup_id,
                           patch_doc={'status': 'available'},
                           project_id='other_project')
@@ -898,7 +885,6 @@ class TestElasticSearchEngineV2_backup(
         self.eng.backup_manager.get.return_value = None
         self.assertRaises(exceptions.DocumentNotFound,
                           self.eng.update_backup,
-                          user_id=common.fake_data_0_user_id,
                           backup_id='nonexistent_id',
                           patch_doc={'status': 'available'},
                           project_id='tecs')
@@ -1444,9 +1430,7 @@ class TestElasticSearchEngine_job(common.FreezerBaseTestCase, ElasticSearchDB):
             doc_id=common.fake_job_0_job_id
         )
         self.eng.job_manager.update.assert_called_with(
-            common.fake_job_0_job_id,
-            {'user_id': common.fake_job_0_user_id}
-        )
+            common.fake_job_0_job_id, {})
 
     def test_add_job_ignores_user_id_in_doc(self):
         doc = copy.deepcopy(common.get_fake_job_0())
@@ -1460,7 +1444,7 @@ class TestElasticSearchEngine_job(common.FreezerBaseTestCase, ElasticSearchDB):
         call_args = self.eng.job_manager.insert.call_args[0]
         self.assertEqual(common.fake_job_0_user_id, call_args[0]['user_id'])
 
-    def test_update_job_ignores_user_id_in_patch_and_updates_user_id(self):
+    def test_update_job_ignores_user_id_in_patch(self):
         self.eng.job_manager.get.return_value = common.get_fake_job_0()
         patch = {'user_id': 'spoofed_user_id', 'description': 'updated_desc'}
         self.eng.job_manager.update.return_value = 11
@@ -1471,10 +1455,10 @@ class TestElasticSearchEngine_job(common.FreezerBaseTestCase, ElasticSearchDB):
         self.assertEqual(11, res)
         self.eng.job_manager.update.assert_called_with(
             common.fake_job_0_job_id,
-            {'description': 'updated_desc', 'user_id': 'user_2'}
+            {'description': 'updated_desc'}
         )
 
-    def test_replace_job_ignores_user_id_in_doc(self):
+    def test_replace_job_keeps_owner(self):
         doc = copy.deepcopy(common.get_fake_job_0())
         doc['user_id'] = 'spoofed_user_id'
         self.eng.job_manager.get.return_value = common.get_fake_job_0()
@@ -1485,6 +1469,19 @@ class TestElasticSearchEngine_job(common.FreezerBaseTestCase, ElasticSearchDB):
                              user_id='user_2',
                              job_id=common.fake_job_0_job_id,
                              doc=doc)
+        call_args = self.eng.job_manager.insert.call_args[0]
+        self.assertEqual(common.fake_job_0_user_id, call_args[0]['user_id'])
+
+    def test_replace_job_not_existing_sets_requester_as_owner(self):
+        self.eng.job_manager.get.side_effect = exceptions.DocumentNotFound(
+            'not found')
+        self.eng.job_manager.insert.return_value = (True, 1)
+        self.eng.client_manager.search.return_value = [
+            common.get_fake_client_job_0()]
+        self.eng.replace_job(project_id='tecs',
+                             user_id='user_2',
+                             job_id=common.fake_job_0_job_id,
+                             doc=common.get_fake_job_0())
         call_args = self.eng.job_manager.insert.call_args[0]
         self.assertEqual('user_2', call_args[0]['user_id'])
 
@@ -1672,7 +1669,6 @@ class TestElasticSearchEngine_action(
         patch = {'action_id': 'black_milk'}
         self.assertRaises(exceptions.DocumentNotFound, self.eng.update_action,
                           project_id='tecs',
-                          user_id=common.fake_action_0['action_id'],
                           action_id=common.fake_action_0['action_id'],
                           patch_doc=patch)
 
@@ -1685,7 +1681,6 @@ class TestElasticSearchEngine_action(
         )
         self.assertRaises(exceptions.DocumentNotFound, self.eng.update_action,
                           project_id='tecs',
-                          user_id=common.fake_action_0['action_id'],
                           action_id=common.fake_action_0['action_id'],
                           patch_doc=patch)
 
@@ -1695,14 +1690,11 @@ class TestElasticSearchEngine_action(
         self.eng.action_manager.update.return_value = 11
         res = self.eng.update_action(
             project_id='tecs',
-            user_id=common.fake_action_0['user_id'],
             action_id=common.fake_action_0['action_id'],
             patch_doc=patch)
         self.assertEqual(11, res)
         self.eng.action_manager.update.assert_called_with(
-            common.fake_action_0['action_id'],
-            {'user_id': common.fake_action_0['user_id']}
-        )
+            common.fake_action_0['action_id'], {})
 
     def test_add_action_ignores_user_id_in_doc(self):
         doc = copy.deepcopy(common.get_fake_action_0())
@@ -1716,22 +1708,21 @@ class TestElasticSearchEngine_action(
         self.assertEqual(common.fake_action_0['user_id'],
                          call_args[0]['user_id'])
 
-    def test_update_action_ignores_user_id_in_patch_and_updates_user_id(self):
+    def test_update_action_ignores_user_id_in_patch(self):
         self.eng.action_manager.get.return_value = common.get_fake_action_0()
         patch = {'user_id': 'spoofed_user_id', 'action': 'backup'}
         self.eng.action_manager.update.return_value = 11
         res = self.eng.update_action(
             project_id='tecs',
-            user_id='user_2',
             action_id=common.fake_action_0['action_id'],
             patch_doc=patch)
         self.assertEqual(11, res)
         self.eng.action_manager.update.assert_called_with(
             common.fake_action_0['action_id'],
-            {'action': 'backup', 'user_id': 'user_2'}
+            {'action': 'backup'}
         )
 
-    def test_replace_action_ignores_user_id_in_doc(self):
+    def test_replace_action_keeps_owner(self):
         doc = copy.deepcopy(common.get_fake_action_0())
         doc['user_id'] = 'spoofed_user_id'
         self.eng.action_manager.get.return_value = common.get_fake_action_0()
@@ -1741,6 +1732,18 @@ class TestElasticSearchEngine_action(
                                 action_id=common.fake_action_0['action_id'],
                                 doc=doc)
         call_args = self.eng.action_manager.insert.call_args[0]
+        self.assertEqual(common.fake_action_0['user_id'],
+                         call_args[0]['user_id'])
+
+    def test_replace_action_not_existing_sets_requester_as_owner(self):
+        self.eng.action_manager.get.side_effect = (
+            exceptions.DocumentNotFound('not found'))
+        self.eng.action_manager.insert.return_value = (True, 1)
+        self.eng.replace_action(project_id='tecs',
+                                user_id='user_2',
+                                action_id=common.fake_action_0['action_id'],
+                                doc=common.get_fake_action_0())
+        call_args = self.eng.action_manager.insert.call_args[0]
         self.assertEqual('user_2', call_args[0]['user_id'])
 
     def test_update_action_cross_project_fails(self):
@@ -1749,7 +1752,6 @@ class TestElasticSearchEngine_action(
         self.assertRaises(exceptions.AccessForbidden,
                           self.eng.update_action,
                           project_id='other_project',
-                          user_id='user_2',
                           action_id=common.fake_action_0['action_id'],
                           patch_doc={'action': 'backup'})
 
@@ -1925,7 +1927,6 @@ class TestElasticSearchEngine_session(
         patch = {'session_id': 'black_milk'}
         self.assertRaises(exceptions.DocumentNotFound, self.eng.update_session,
                           project_id='tecs',
-                          user_id=common.fake_session_0['session_id'],
                           session_id=common.fake_session_0['session_id'],
                           patch_doc=patch)
 
@@ -1938,7 +1939,6 @@ class TestElasticSearchEngine_session(
         )
         self.assertRaises(exceptions.DocumentNotFound, self.eng.update_session,
                           project_id='tecs',
-                          user_id=common.fake_session_0['session_id'],
                           session_id=common.fake_session_0['session_id'],
                           patch_doc=patch)
 
@@ -1948,14 +1948,11 @@ class TestElasticSearchEngine_session(
         self.eng.session_manager.update.return_value = 11
         res = self.eng.update_session(
             project_id='tecs',
-            user_id=common.fake_session_0['user_id'],
             session_id=common.fake_session_0['session_id'],
             patch_doc=patch)
         self.assertEqual(11, res)
         self.eng.session_manager.update.assert_called_with(
-            common.fake_session_0['session_id'],
-            {'user_id': common.fake_session_0['user_id']}
-        )
+            common.fake_session_0['session_id'], {})
 
     def test_add_session_ignores_user_id_in_doc(self):
         doc = copy.deepcopy(common.get_fake_session_0())
@@ -1969,22 +1966,21 @@ class TestElasticSearchEngine_session(
         self.assertEqual(common.fake_session_0['user_id'],
                          call_args[0]['user_id'])
 
-    def test_update_session_ignores_user_id_in_patch_and_updates_user_id(self):
+    def test_update_session_ignores_user_id_in_patch(self):
         self.eng.session_manager.get.return_value = common.get_fake_session_0()
         patch = {'user_id': 'spoofed_user_id', 'description': 'updated_desc'}
         self.eng.session_manager.update.return_value = 11
         res = self.eng.update_session(
             project_id='tecs',
-            user_id='user_2',
             session_id=common.fake_session_0['session_id'],
             patch_doc=patch)
         self.assertEqual(11, res)
         self.eng.session_manager.update.assert_called_with(
             common.fake_session_0['session_id'],
-            {'description': 'updated_desc', 'user_id': 'user_2'}
+            {'description': 'updated_desc'}
         )
 
-    def test_replace_session_ignores_user_id_in_doc(self):
+    def test_replace_session_keeps_owner(self):
         doc = copy.deepcopy(common.get_fake_session_0())
         doc['user_id'] = 'spoofed_user_id'
         self.eng.session_manager.get.return_value = common.get_fake_session_0()
@@ -1995,6 +1991,19 @@ class TestElasticSearchEngine_session(
             session_id=common.fake_session_0['session_id'],
             doc=doc)
         call_args = self.eng.session_manager.insert.call_args[0]
+        self.assertEqual(common.fake_session_0['user_id'],
+                         call_args[0]['user_id'])
+
+    def test_replace_session_not_existing_sets_requester_as_owner(self):
+        self.eng.session_manager.get.side_effect = (
+            exceptions.DocumentNotFound('not found'))
+        self.eng.session_manager.insert.return_value = (True, 1)
+        self.eng.replace_session(
+            project_id='tecs',
+            user_id='user_2',
+            session_id=common.fake_session_0['session_id'],
+            doc=common.get_fake_session_0())
+        call_args = self.eng.session_manager.insert.call_args[0]
         self.assertEqual('user_2', call_args[0]['user_id'])
 
     def test_update_session_cross_project_fails(self):
@@ -2003,7 +2012,6 @@ class TestElasticSearchEngine_session(
         self.assertRaises(exceptions.AccessForbidden,
                           self.eng.update_session,
                           project_id='other_project',
-                          user_id='user_2',
                           session_id=common.fake_session_0['session_id'],
                           patch_doc={'description': 'hijack'})
 

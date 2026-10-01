@@ -106,8 +106,7 @@ class DbSessionTestCase(base.DbTestCase):
         self.assertIsNotNone(session_id)
 
         patch_doc = copy.deepcopy(self.fake_session_2)
-        result = self.dbapi.update_session(user_id=self.fake_user_id,
-                                           session_id=session_id,
+        result = self.dbapi.update_session(session_id=session_id,
                                            patch_doc=patch_doc,
                                            project_id=self.fake_session_0.
                                            get('project_id'))
@@ -187,14 +186,25 @@ class DbSessionTestCase(base.DbTestCase):
                                             doc=session_doc)
         patch_doc = {'user_id': 'spoofed_user_id',
                      'description': 'updated_desc'}
-        self.dbapi.update_session(user_id=self.fake_user_id,
-                                  session_id=session_id,
+        self.dbapi.update_session(session_id=session_id,
                                   patch_doc=patch_doc,
                                   project_id=self.fake_project_id)
         result = self.dbapi.get_session(project_id=self.fake_project_id,
                                         session_id=session_id)
         self.assertEqual(result.get('user_id'), self.fake_user_id)
         self.assertEqual(result.get('description'), 'updated_desc')
+
+    def test_update_session_by_other_user_keeps_owner(self):
+        session_doc = copy.deepcopy(self.fake_session_0)
+        session_id = self.dbapi.add_session(project_id=self.fake_project_id,
+                                            user_id=self.fake_user_id,
+                                            doc=session_doc)
+        self.dbapi.update_session(session_id=session_id,
+                                  patch_doc={'description': 'updated_desc'},
+                                  project_id=self.fake_project_id)
+        result = self.dbapi.get_session(project_id=self.fake_project_id,
+                                        session_id=session_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
 
     def test_update_session_cross_project_fails(self):
         session_doc = copy.deepcopy(self.fake_session_0)
@@ -204,7 +214,6 @@ class DbSessionTestCase(base.DbTestCase):
         patch_doc = {'description': 'hijack'}
         self.assertRaises(freezer_api_exc.DocumentNotFound,
                           self.dbapi.update_session,
-                          user_id='user_2',
                           session_id=session_id,
                           patch_doc=patch_doc,
                           project_id='other_project')
@@ -212,6 +221,28 @@ class DbSessionTestCase(base.DbTestCase):
                                         session_id=session_id)
         self.assertEqual(result.get('description'),
                          self.fake_session_0.get('description'))
+
+    def test_replace_session_by_other_user_keeps_owner(self):
+        session_doc = copy.deepcopy(self.fake_session_0)
+        session_id = self.dbapi.add_session(project_id=self.fake_project_id,
+                                            user_id=self.fake_user_id,
+                                            doc=session_doc)
+        self.dbapi.replace_session(user_id='other_user_id',
+                                   session_id=session_id,
+                                   doc=copy.deepcopy(self.fake_session_0),
+                                   project_id=self.fake_project_id)
+        result = self.dbapi.get_session(project_id=self.fake_project_id,
+                                        session_id=session_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
+
+    def test_replace_session_new_sets_owner(self):
+        self.dbapi.replace_session(user_id='other_user_id',
+                                   session_id='new_session_id',
+                                   doc=copy.deepcopy(self.fake_session_0),
+                                   project_id=self.fake_project_id)
+        result = self.dbapi.get_session(project_id=self.fake_project_id,
+                                        session_id='new_session_id')
+        self.assertEqual('other_user_id', result.get('user_id'))
 
     def test_replace_session_cross_project_fails(self):
         session_doc = copy.deepcopy(self.fake_session_0)
@@ -506,7 +537,7 @@ class DbSessionTestCase(base.DbTestCase):
 
     def test_raise_update_session_noexist(self):
         self.assertRaises(freezer_api_exc.DocumentNotFound,
-                          self.dbapi.update_session, self.fake_user_id,
+                          self.dbapi.update_session,
                           self.fake_session_id,
                           self.fake_session_0,
                           project_id=self.fake_project_id)

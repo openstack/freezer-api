@@ -168,14 +168,14 @@ class ApiTestCase(base.DbTestCase):
         mock_tuple_values = mock.MagicMock()
         mock_model_query.side_effect = Exception('regular test failure')
         self.assertRaises(freezer_api_exc.StorageEngineError,
-                          api.update_tuple, models.Job, self.fake_user_id,
+                          api.update_tuple, models.Job,
                           self.fake_job_id, mock_tuple_values,
                           project_id=self.fake_project_id)
 
     def test_raises_update_tuple_notfound(self):
         mock_tuple_values = mock.MagicMock()
         self.assertRaises(freezer_api_exc.DocumentNotFound,
-                          api.update_tuple, models.Job, self.fake_user_id,
+                          api.update_tuple, models.Job,
                           self.fake_job_id, mock_tuple_values,
                           project_id=self.fake_project_id)
 

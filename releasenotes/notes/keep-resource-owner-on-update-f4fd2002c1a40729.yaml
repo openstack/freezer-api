@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Updating or replacing a job, action, session, backup or client no longer
+    changes its ``user_id`` to the user making the request. The original
+    creator is kept.

@@ -147,7 +147,6 @@ class TestActionsResource(common.FreezerBaseTestCase):
                                common.fake_action_0['project_id'],
                                common.fake_action_0['action_id'])
         self.mock_db.update_action.assert_called_with(
-            user_id=common.fake_action_0['user_id'],
             project_id=common.fake_action_0['project_id'],
             action_id=common.fake_action_0['action_id'],
             patch_doc=patch_doc)

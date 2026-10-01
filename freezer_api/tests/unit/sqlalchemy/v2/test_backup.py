@@ -136,8 +136,7 @@ class DbBackupTestCase(base.DbTestCase):
             'status': 'available',
             'backup_metadata': {'cinder_backup_id': 'cinder_123'}
         }
-        result = self.dbapi.update_backup(user_id=self.fake_user_id,
-                                          backup_id=backup_id,
+        result = self.dbapi.update_backup(backup_id=backup_id,
                                           patch_doc=patch_doc,
                                           project_id=self.fake_project_id)
         self.assertEqual(result, backup_id)
@@ -151,8 +150,7 @@ class DbBackupTestCase(base.DbTestCase):
     def test_update_backup_not_found(self):
         self.assertRaises(freezer_api_exc.DocumentNotFound,
                           self.dbapi.update_backup,
-                          self.fake_user_id, 'non_existent_id',
-                          {'status': 'available'},
+                          'non_existent_id', {'status': 'available'},
                           project_id=self.fake_project_id)
 
     def test_search_backup_by_status(self):
@@ -192,8 +190,7 @@ class DbBackupTestCase(base.DbTestCase):
         self.assertIsNotNone(backup_id)
         self.assertRaises(freezer_api_exc.BadDataFormat,
                           self.dbapi.update_backup,
-                          self.fake_user_id, backup_id,
-                          {'status': 'completed'},
+                          backup_id, {'status': 'completed'},
                           project_id=self.fake_project_id)
 
     def test_update_backup_ignores_user_id_in_patch(self):
@@ -202,12 +199,23 @@ class DbBackupTestCase(base.DbTestCase):
                                           doc=backup_doc,
                                           project_id=self.fake_project_id)
         patch_doc = {'user_id': 'spoofed_user_id', 'status': 'available'}
-        self.dbapi.update_backup(self.fake_user_id, backup_id,
+        self.dbapi.update_backup(backup_id,
                                  patch_doc,
                                  project_id=self.fake_project_id)
         updated = self.dbapi.get_backup(project_id=self.fake_project_id,
                                         backup_id=backup_id)
         self.assertEqual(updated.get('user_id'), self.fake_user_id)
+
+    def test_update_backup_does_not_need_user_id(self):
+        backup_doc = copy.deepcopy(self.fake_backup_metadata)
+        backup_id = self.dbapi.add_backup(user_id=self.fake_user_id,
+                                          doc=backup_doc,
+                                          project_id=self.fake_project_id)
+        self.dbapi.update_backup(backup_id, {'status': 'available'},
+                                 project_id=self.fake_project_id)
+        result = self.dbapi.get_backup(project_id=self.fake_project_id,
+                                       backup_id=backup_id)
+        self.assertEqual(self.fake_user_id, result.get('user_id'))
 
     def test_update_backup_cross_project_fails(self):
         backup_doc = copy.deepcopy(self.fake_backup_metadata)
@@ -217,7 +225,7 @@ class DbBackupTestCase(base.DbTestCase):
         patch_doc = {'status': 'available'}
         self.assertRaises(freezer_api_exc.DocumentNotFound,
                           self.dbapi.update_backup,
-                          'user_2', backup_id, patch_doc,
+                          backup_id, patch_doc,
                           project_id='other_project')
 
     def test_delete_backup_cross_project_fails(self):
