@@ -35,10 +35,20 @@ DEFAULT_REPLICAS = 0
 
 def add_db_opts(subparser):
     parser = subparser.add_parser('db')
-    parser.add_argument(
-        'options',
-        choices=['sync', 'update', 'remove', 'show', 'update-settings'],
-        help='Create/update/delete freezer-api mappings in DB backend.'
+    actions = parser.add_subparsers(dest='options', metavar='ACTION')
+    actions.required = True
+    for name in ('sync', 'update', 'remove', 'show', 'update-settings'):
+        actions.add_parser(
+            name,
+            help='Create/update/delete freezer-api mappings in DB backend.')
+    purge = actions.add_parser(
+        'purge', help='Delete soft deleted rows older than a given age.')
+    purge.add_argument(
+        '--age-in-days',
+        type=int,
+        default=30,
+        metavar='DAYS',
+        help='Delete soft deleted rows older than this many days.'
     )
 
 
@@ -87,6 +97,10 @@ def main():
                 print(json.dumps(db_tables))
             else:
                 print("No Tables/Mappings found!")
+        elif CONF.db.options.lower() == 'purge':
+            db_driver.db_purge(age_in_days=CONF.db.age_in_days)
+            print("Purged rows older than {0} days".format(
+                CONF.db.age_in_days))
         else:
             raise Exception('Option {0} not found !'.format(CONF.db.options))
     except Exception as e:

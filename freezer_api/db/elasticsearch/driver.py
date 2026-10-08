@@ -119,5 +119,9 @@ class ElasticSearchDB(db_base.DBDriver):
             self._manage_engine = self.get_manage_engine()
         return self._manage_engine.show_mappings()
 
+    def db_purge(self, age_in_days):
+        raise NotImplementedError(
+            'purge is not supported by the ElasticSearch driver')
+
     def name(self):
         return "ElasticSearch"

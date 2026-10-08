@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The command ``freezer-manage db purge`` has been added. It permanently deletes soft deleted rows.
+    It accepts optional ``--age-in-days DAYS`` parameter to specify the age of the rows to delete.
+    Default value is 30 days. Supported by the SQLAlchemy driver only.
