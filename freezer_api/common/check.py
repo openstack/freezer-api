@@ -15,6 +15,12 @@
 from freezer_api.common import exceptions
 
 
+def check_client_list_capabilities(freezer_actions: list[dict],
+                                   clients: list[dict]):
+    for client in clients:
+        check_client_capabilities(freezer_actions, client)
+
+
 def check_client_capabilities(freezer_actions: list[dict], client):
     # Check whether the client can execute every action of the job.
     # Takes the list of ``freezer_action`` definitions (not the full job
@@ -29,7 +35,12 @@ def check_client_capabilities(freezer_actions: list[dict], client):
             # if option is not set, we don't need to check
             if not option:
                 continue
-            if option not in client.get(f"supported_{capability}s"):
+            # A record may carry no list at all: the Elasticsearch
+            # driver stores what was registered, without defaults.
+            # It supports nothing, which is a 422 and not a crash.
+            supported = client.get(f"supported_{capability}s") or []
+            if option not in supported:
                 raise exceptions.UnprocessableEntity(
-                    f"Client {client['client_id']} does not support "
+                    f"Client {client['client_id']} with uuid "
+                    f"{client.get('uuid')} does not support "
                     f"{capability}: {option}")

@@ -19,7 +19,7 @@ import elasticsearch
 import logging
 import os
 
-from freezer_api.common.check import check_client_capabilities
+from freezer_api.common.check import check_client_list_capabilities
 from freezer_api.common import elasticv2_utils as utils
 from freezer_api.common import exceptions as freezer_api_exc
 
@@ -623,11 +623,10 @@ class ElasticSearchEngineV2(object):
         if not client_list:
             raise freezer_api_exc.UnprocessableEntity(
                 message='Client not found with ID {0}'.format(client_id))
-        client = client_list[0]
-        check_client_capabilities(
+        check_client_list_capabilities(
             [a['freezer_action'] for a in (job_actions or [])
              if a.get('freezer_action')],
-            client)
+            client_list)
 
     def get_job(self, project_id, job_id, all_projects=False):
         return self.job_manager.get(

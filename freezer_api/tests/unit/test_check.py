@@ -13,6 +13,7 @@
 #    under the License.
 
 from freezer_api.common.check import check_client_capabilities
+from freezer_api.common.check import check_client_list_capabilities
 from freezer_api.common import exceptions
 from freezer_api.tests.unit import common
 
@@ -47,6 +48,19 @@ TEST_CLIENT = {
     },
 }
 
+# The same client served by two schedulers, one of which cannot do
+# cindernative.
+NARROWER_MEMBER = {
+    "client": {
+        "client_id": "test-client-id",
+        "uuid": "second-record",
+        "supported_actions": ["backup"],
+        "supported_modes": ["fs"],
+        "supported_storages": [],
+        "supported_engines": [],
+    },
+}
+
 
 class TestCheck(common.FreezerBaseTestCase):
     def test_client_capabilities_supported(self):
@@ -60,3 +74,42 @@ class TestCheck(common.FreezerBaseTestCase):
             UNSUPPORTED_FREEZER_ACTIONS,
             TEST_CLIENT,
         )
+
+    def test_client_list_capabilities_supported_by_every_member(self):
+        check_client_list_capabilities(SUPPORTED_FREEZER_ACTIONS,
+                                       [TEST_CLIENT, TEST_CLIENT])
+
+    def test_client_list_capabilities_unsupported_by_one_member(self):
+        # The ring may hand the job to the narrower scheduler, so the
+        # job is refused even though the other one could run it.
+        self.assertRaises(
+            exceptions.UnprocessableEntity,
+            check_client_list_capabilities,
+            SUPPORTED_FREEZER_ACTIONS,
+            [TEST_CLIENT, NARROWER_MEMBER],
+        )
+
+    def test_client_list_capabilities_record_without_any_list(self):
+        # The Elasticsearch driver stores what was registered, with no
+        # defaults, so a record may carry no capabilities at all. It
+        # supports nothing, which the caller is told rather than a crash.
+        bare = {"client": {"client_id": "test-client-id",
+                           "uuid": "no-capabilities"}}
+
+        self.assertRaises(
+            exceptions.UnprocessableEntity,
+            check_client_list_capabilities,
+            SUPPORTED_FREEZER_ACTIONS,
+            [bare],
+        )
+
+    def test_client_list_capabilities_names_the_failing_record(self):
+        error = self.assertRaises(
+            exceptions.UnprocessableEntity,
+            check_client_list_capabilities,
+            SUPPORTED_FREEZER_ACTIONS,
+            [TEST_CLIENT, NARROWER_MEMBER],
+        )
+        # Every record shares the client_id, so the uuid is what tells
+        # an operator which scheduler to fix.
+        self.assertIn('second-record', error.message)

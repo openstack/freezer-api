@@ -28,7 +28,7 @@ import uuid
 
 from freezer_api.api.common import utils as json_utils
 from freezer_api.common._i18n import _
-from freezer_api.common.check import check_client_capabilities
+from freezer_api.common.check import check_client_list_capabilities
 from freezer_api.common import elasticv2_utils as utilsv2
 from freezer_api.common import exceptions as freezer_api_exc
 from freezer_api.common.json_schemas import SUPPORTED_ACTIONS
@@ -948,8 +948,7 @@ def check_job_client(project_id: str, freezer_actions: list[dict],
     if not client_list:
         raise freezer_api_exc.UnprocessableEntity(
             message='Client not found with ID {0}'.format(client_id))
-    client = client_list[0]
-    check_client_capabilities(freezer_actions, client)
+    check_client_list_capabilities(freezer_actions, client_list)
 
 
 class ResolvedAction(NamedTuple):

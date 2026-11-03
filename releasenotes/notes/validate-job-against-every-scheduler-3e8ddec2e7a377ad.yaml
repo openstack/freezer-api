@@ -1,0 +1,13 @@
+---
+upgrade:
+  - |
+    A job is now validated against every freezer-scheduler serving its
+    client. Several schedulers may share a ``client_id`` and the
+    coordination ring may hand the job to any of them, so the job is
+    refused unless all of them support its actions. It was previously
+    checked against an arbitrary one of them, so a job the chosen
+    scheduler could run was accepted even when a sibling could not, and
+    that sibling then skipped it without saying so. The rejection names
+    the ``uuid`` of the scheduler that lacks the capability; one that
+    has been decommissioned, and is narrowing what its client supports,
+    is removed with ``DELETE /v2/{project_id}/clients/{uuid}``.
