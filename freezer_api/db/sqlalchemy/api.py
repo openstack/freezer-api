@@ -13,6 +13,7 @@
 #    under the License.
 
 
+import datetime
 import threading
 
 from oslo_config import cfg
@@ -1077,6 +1078,64 @@ def delete_job(user_id, job_id, project_id=None):
             LOG.exception(message)
             raise freezer_api_exc.StorageEngineError(message=message)
     return job_id, trust_id
+
+
+def _log_count(model, count):
+    LOG.info('Purged {0} row(s) from {1}'.format(count, model.__tablename__))
+
+
+@db_api.wrap_db_retry(max_retries=50, retry_interval=0.5,
+                      inc_retry_interval=False, retry_on_deadlock=True)
+def purge_deleted_rows(age_in_days):
+    """Hard delete rows soft deleted more than age_in_days days ago."""
+    if age_in_days < 0:
+        raise ValueError('Age in days must be a non-negative integer')
+    cutoff = timeutils.utcnow() - datetime.timedelta(days=age_in_days)
+    with session_for_write() as session:
+        try:
+            jobs_to_remove = session.query(models.Job).filter(
+                models.Job.deleted.is_(True),
+                models.Job.deleted_at < cutoff)
+            action_jobs_count = session.query(models.JobAction).filter(
+                models.JobAction.job_id.in_(
+                    jobs_to_remove.with_entities(models.Job.id))
+            ).delete(synchronize_session=False)
+            _log_count(models.JobAction, action_jobs_count)
+            user_credentials_count = session.query(
+                models.UserCredentials).filter(
+                models.UserCredentials.job_id.in_(
+                    jobs_to_remove.with_entities(models.Job.id))
+            ).delete(synchronize_session=False)
+            _log_count(models.UserCredentials, user_credentials_count)
+            jobs_count = jobs_to_remove.delete(synchronize_session=False)
+            _log_count(models.Job, jobs_count)
+            sessions_in_use = session.query(models.Job.session_id)
+            sessions_count = session.query(models.Session).filter(
+                models.Session.deleted.is_(True),
+                models.Session.deleted_at < cutoff,
+                models.Session.id.not_in(sessions_in_use)
+            ).delete(synchronize_session=False)
+            _log_count(models.Session, sessions_count)
+            clients_in_use = session.query(models.Job.client_id)
+            clients_count = session.query(models.Client).filter(
+                models.Client.deleted.is_(True),
+                models.Client.deleted_at < cutoff,
+                models.Client.id.not_in(clients_in_use)
+            ).delete(synchronize_session=False)
+            _log_count(models.Client, clients_count)
+            for model in [models.JobAction, models.UserCredentials,
+                          models.ActionReport,
+                          models.Action, models.Backup,]:
+                count = session.query(model).filter(
+                    model.deleted.is_(True),
+                    model.deleted_at < cutoff
+                ).delete(synchronize_session=False)
+                _log_count(model, count)
+
+        except db_exc.DBError:
+            message = "Database operation failed."
+            LOG.exception(message)
+            raise freezer_api_exc.StorageEngineError(message=message)
 
 
 def add_job(user_id, doc, project_id=None):

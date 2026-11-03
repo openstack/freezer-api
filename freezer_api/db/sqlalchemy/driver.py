@@ -130,6 +130,9 @@ class SQLDriver(db_base.DBDriver):
             self._engine = self.get_engine()
         return models.get_tables(self._engine)
 
+    def db_purge(self, age_in_days):
+        self.get_api().purge_deleted_rows(age_in_days)
+
     def db_remove(self):
         if not self._engine:
             self._engine = self.get_engine()
